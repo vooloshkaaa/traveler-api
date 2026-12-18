@@ -1,0 +1,89 @@
+name: traveler
+
+services:
+  # ---------- PostgreSQL ----------
+  postgres:
+    image: postgres:16-alpine          # та сама мажорна версія, що й у локальному baseline
+    container_name: traveler_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?set DB_NAME in ..env}
+      POSTGRES_USER: ${DB_USER:?set DB_USER in ..env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in ..env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data   # іменований том: дані переживають перезапуск
+    ports:
+      - "${DB_PORT:-5433}:5432"        # 5433 назовні, щоб не конфліктувати з локальним PostgreSQL
+    networks:
+      - traveler_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ---------- Traveler API (Spring Boot) ----------
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: traveler_api
+    restart: unless-stopped
+    environment:
+      # Spring Boot сам підхоплює ці змінні й перекриває application.properties
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${DB_NAME}
+      SPRING_DATASOURCE_USERNAME: ${DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${DB_POOL:-10}
+      SERVER_PORT: 4567
+      # JVM бере 75% від ліміту пам'яті контейнера
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
+    ports:
+      - "${APP_PORT:-4567}:4567"
+    depends_on:
+      postgres:
+        condition: service_healthy     # API стартує, лише коли БД готова
+    networks:
+      - traveler_network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:4567/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+    security_opt:
+      - no-new-privileges:true
+    read_only: true                    # файлова система контейнера лише для читання
+    tmpfs:
+      - /tmp                           # Tomcat потребує тимчасову директорію
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  postgres_data:
+
+networks:
+  traveler_network:
+    driver: bridge
