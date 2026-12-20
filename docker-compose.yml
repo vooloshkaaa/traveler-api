@@ -1,89 +1,169 @@
-name: traveler
+# ЛОГІЧНА реплікація: postgres (publisher/master) -> postgres_sub (subscriber/slave)
+name: travel_planner
 
 services:
-  # ---------- PostgreSQL ----------
+  # ---------------------------------------------------------------
+  # Publisher (master): сюди пише застосунок
+  # ---------------------------------------------------------------
   postgres:
-    image: postgres:16-alpine          # та сама мажорна версія, що й у локальному baseline
-    container_name: traveler_db
+    image: postgres:16-alpine
+    container_name: travel_planner_db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${DB_NAME:?set DB_NAME in ..env}
-      POSTGRES_USER: ${DB_USER:?set DB_USER in ..env}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in ..env}
+      POSTGRES_DB: ${DB_NAME:?Вкажіть DB_NAME у файлі .env}
+      POSTGRES_USER: ${DB_USER:?Вкажіть DB_USER у файлі .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Вкажіть DB_PASSWORD у файлі .env}
+      REPL_USER: ${REPL_USER:-repuser}
+      REPL_PASSWORD: ${REPL_PASSWORD:-rep_pass}
+    command:
+      - "postgres"
+      - "-c"
+      - "listen_addresses=*"
+      - "-c"
+      - "wal_level=logical"            # у WAL пишеться інформація, достатня для логічного декодування
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "max_wal_senders=10"
+      - "-c"
+      - "max_logical_replication_workers=4"
+      - "-c"
+      - "max_worker_processes=10"
     volumes:
-      - postgres_data:/var/lib/postgresql/data   # іменований том: дані переживають перезапуск
+      - pgdata:/var/lib/postgresql/data
+      # Єдине джерело схеми: ті самі файли Flyway, що використовує застосунок
+      - ./src/main/resources/db/migration:/docker-entrypoint-migrations:ro
+      - ./db/replications/publisher:/docker-entrypoint-replications:ro
+      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
     ports:
-      - "${DB_PORT:-5433}:5432"        # 5433 назовні, щоб не конфліктувати з локальним PostgreSQL
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
     networks:
-      - traveler_network
+      - travel_net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      # -h 127.0.0.1: перевірка по TCP. Тимчасовий сервер ініціалізації слухає лише unix-сокет,
+      # тому "healthy" з'являється ПІСЛЯ завершення всіх init-скриптів
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 20s
+      retries: 10
+      start_period: 30s
     deploy:
       resources:
         limits:
-          cpus: "1.0"
-          memory: 1G
-    security_opt:
-      - no-new-privileges:true
+          cpus: "${DB_CPUS:-4.0}"
+          memory: ${DB_MEMORY:-2g}
     logging:
       driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+      options: { max-size: "10m", max-file: "3" }
+    security_opt:
+      - no-new-privileges:true
 
-  # ---------- Traveler API (Spring Boot) ----------
-  web:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: runtime
-    container_name: traveler_api
+  # ---------------------------------------------------------------
+  # Subscriber (slave): копія даних master, лише для читання
+  # ---------------------------------------------------------------
+  postgres_sub:
+    image: postgres:16-alpine
+    container_name: travel_planner_replica
     restart: unless-stopped
     environment:
-      # Spring Boot сам підхоплює ці змінні й перекриває application.properties
+      POSTGRES_DB: ${DB_NAME:?Вкажіть DB_NAME у файлі .env}
+      POSTGRES_USER: ${DB_USER:?Вкажіть DB_USER у файлі .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Вкажіть DB_PASSWORD у файлі .env}
+      REPL_USER: ${REPL_USER:-repuser}
+      REPL_PASSWORD: ${REPL_PASSWORD:-rep_pass}
+      PUBLISHER_HOST: postgres
+      SUB_NAME: tp_sub
+    command:
+      - "postgres"
+      - "-c"
+      - "listen_addresses=*"
+      - "-c"
+      - "max_logical_replication_workers=4"
+      - "-c"
+      - "max_worker_processes=10"
+    volumes:
+      - pgdata_sub:/var/lib/postgresql/data
+      - ./src/main/resources/db/migration:/docker-entrypoint-migrations:ro
+      - ./db/replications/subscriber:/docker-entrypoint-replications:ro
+      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${DB_SUB_PORT:-55432}:5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - travel_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "${DB_CPUS:-4.0}"
+          memory: ${DB_MEMORY:-2g}
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    security_opt:
+      - no-new-privileges:true
+
+  # ---------------------------------------------------------------
+  # TravelerAPI: пише на master
+  # ---------------------------------------------------------------
+  app:
+    build:
+      context: ../Downloads/lab4-replication
+      dockerfile: Dockerfile
+      target: runtime
+    image: travel_planner_api:latest
+    container_name: travel_planner_api
+    restart: unless-stopped
+    init: true
+    environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${DB_NAME}
       SPRING_DATASOURCE_USERNAME: ${DB_USER}
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
-      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${DB_POOL:-10}
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${DB_POOL:-40}
+      # Схему вже створили init-скрипти (однаково на master і slave), тому Flyway у застосунку вимкнено:
+      # інакше він побачить непорожню схему без своєї таблиці історії й завершиться помилкою
+      SPRING_FLYWAY_ENABLED: "false"
       SERVER_PORT: 4567
-      # JVM бере 75% від ліміту пам'яті контейнера
-      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
+      LOGGING_LEVEL_ROOT: ${LOG_LEVEL:-INFO}
+      JAVA_OPTS: ${JAVA_OPTS:--Xms1g -Xmx1g}
     ports:
       - "${APP_PORT:-4567}:4567"
     depends_on:
       postgres:
-        condition: service_healthy     # API стартує, лише коли БД готова
+        condition: service_healthy
     networks:
-      - traveler_network
+      - travel_net
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:4567/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4567/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
       start_period: 40s
     deploy:
       resources:
         limits:
-          cpus: "2.0"
-          memory: 1G
-    security_opt:
-      - no-new-privileges:true
-    read_only: true                    # файлова система контейнера лише для читання
-    tmpfs:
-      - /tmp                           # Tomcat потребує тимчасову директорію
+          cpus: "${APP_CPUS:-4.0}"
+          memory: ${APP_MEMORY:-2g}
     logging:
       driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+      options: { max-size: "10m", max-file: "3" }
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
 
 volumes:
-  postgres_data:
+  pgdata:
+  pgdata_sub:
 
 networks:
-  traveler_network:
+  travel_net:
     driver: bridge

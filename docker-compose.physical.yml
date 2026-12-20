@@ -1,0 +1,155 @@
+# ФІЗИЧНА (потокова) реплікація: postgres (primary) -> postgres_standby (hot standby)
+# Запуск:  docker compose -f docker-compose.physical.yml up -d --build
+# Синхронний режим: у .env задайте PG_SYNC_NAMES=ANY 1 (standby1), а для вже працюючого кластера див. інструкцію
+name: travel_planner_physical
+
+services:
+  # ---------------------------------------------------------------
+  # Primary: схему створюють init-скрипти, на standby вона потрапляє сама (DDL копіюється разом із WAL)
+  # ---------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: travel_planner_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?Вкажіть DB_NAME у файлі .env}
+      POSTGRES_USER: ${DB_USER:?Вкажіть DB_USER у файлі .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Вкажіть DB_PASSWORD у файлі .env}
+      REPL_USER: ${REPL_USER:-repuser}
+      REPL_PASSWORD: ${REPL_PASSWORD:-rep_pass}
+      PG_SYNC_NAMES: ${PG_SYNC_NAMES:-}
+      PG_SYNC_COMMIT: ${PG_SYNC_COMMIT:-on}
+    command:
+      - "postgres"
+      - "-c"
+      - "listen_addresses=*"
+      - "-c"
+      - "wal_level=replica"
+      - "-c"
+      - "max_wal_senders=10"
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "hot_standby=on"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./src/main/resources/db/migration:/docker-entrypoint-migrations:ro
+      - ./db/physical/primary:/docker-entrypoint-replications:ro
+      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+    networks:
+      - travel_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "${DB_CPUS:-4.0}"
+          memory: ${DB_MEMORY:-2g}
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    security_opt:
+      - no-new-privileges:true
+
+  # ---------------------------------------------------------------
+  # Standby: при першому запуску знімає pg_basebackup з primary, далі отримує WAL потоком
+  # ---------------------------------------------------------------
+  postgres_standby:
+    image: postgres:16-alpine
+    container_name: travel_planner_standby
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      REPL_USER: ${REPL_USER:-repuser}
+      REPL_PASSWORD: ${REPL_PASSWORD:-rep_pass}
+      PRIMARY_HOST: postgres
+      STANDBY_NAME: standby1       # має збігатися з іменем у PG_SYNC_NAMES
+    entrypoint: ["bash", "/standby/standby-entrypoint.sh"]
+    command: ["postgres", "-c", "listen_addresses=*", "-c", "hot_standby=on", "-c", "hot_standby_feedback=on"]
+    volumes:
+      - pgdata_standby:/var/lib/postgresql/data
+      - ./db/physical/standby:/standby:ro
+    ports:
+      - "127.0.0.1:${DB_SUB_PORT:-55432}:5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - travel_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: "${DB_CPUS:-4.0}"
+          memory: ${DB_MEMORY:-2g}
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    security_opt:
+      - no-new-privileges:true
+
+  app:
+    build:
+      context: ../Downloads/lab4-replication
+      dockerfile: Dockerfile
+      target: runtime
+    image: travel_planner_api:latest
+    container_name: travel_planner_api
+    restart: unless-stopped
+    init: true
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${DB_NAME}
+      SPRING_DATASOURCE_USERNAME: ${DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${DB_POOL:-40}
+      SPRING_FLYWAY_ENABLED: "false"
+      SERVER_PORT: 4567
+      LOGGING_LEVEL_ROOT: ${LOG_LEVEL:-INFO}
+      JAVA_OPTS: ${JAVA_OPTS:--Xms1g -Xmx1g}
+    ports:
+      - "${APP_PORT:-4567}:4567"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - travel_net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4567/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: "${APP_CPUS:-4.0}"
+          memory: ${APP_MEMORY:-2g}
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
+volumes:
+  pgdata:
+  pgdata_standby:
+
+networks:
+  travel_net:
+    driver: bridge

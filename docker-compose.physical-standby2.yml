@@ -1,0 +1,38 @@
+# Друга фізична репліка. Запуск:
+#   docker compose -f docker-compose.physical.yml -f docker-compose.physical-standby2.yml up -d
+services:
+  postgres_standby2:
+    image: postgres:16-alpine
+    container_name: travel_planner_standby2
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      REPL_USER: ${REPL_USER:-repuser}
+      REPL_PASSWORD: ${REPL_PASSWORD:-rep_pass}
+      PRIMARY_HOST: postgres
+      STANDBY_NAME: standby2       # окреме ім'я -> окремий слот standby2_slot на primary
+    entrypoint: ["bash", "/standby/standby-entrypoint.sh"]
+    command: ["postgres", "-c", "listen_addresses=*", "-c", "hot_standby=on", "-c", "hot_standby_feedback=on"]
+    volumes:
+      - pgdata_standby2:/var/lib/postgresql/data
+      - ./db/physical/standby:/standby:ro
+    ports:
+      - "127.0.0.1:${DB_SUB2_PORT:-55433}:5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - travel_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pgdata_standby2:

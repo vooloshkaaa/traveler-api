@@ -1,0 +1,6 @@
+# Скрипти, що виконуються в Linux-контейнерах, мають зберігати LF (на Windows git за замовчуванням може зробити CRLF,
+# і тоді bash падає з помилкою "bad interpreter" / "\r: command not found")
+*.sh   text eol=lf
+*.sql  text eol=lf
+*.conf text eol=lf
+*.toml text eol=lf

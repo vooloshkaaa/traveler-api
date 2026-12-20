@@ -1,0 +1,7 @@
+# Додатковий файл для розробки. Запуск:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+services:
+  app:
+    environment:
+      LOGGING_LEVEL_ROOT: DEBUG
+      SPRING_JPA_SHOW_SQL: "true"

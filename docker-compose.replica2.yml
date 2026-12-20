@@ -1,0 +1,39 @@
+# Друга репліка (логічна). Запуск:
+#   docker compose -f docker-compose.yml -f docker-compose.replica2.yml up -d --build
+services:
+  postgres_sub2:
+    image: postgres:16-alpine
+    container_name: travel_planner_replica2
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?Вкажіть DB_NAME у файлі .env}
+      POSTGRES_USER: ${DB_USER:?Вкажіть DB_USER у файлі .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Вкажіть DB_PASSWORD у файлі .env}
+      REPL_USER: ${REPL_USER:-repuser}
+      REPL_PASSWORD: ${REPL_PASSWORD:-rep_pass}
+      PUBLISHER_HOST: postgres
+      SUB_NAME: tp_sub2            # окрема підписка і окремий слот на master (tp_sub2_slot)
+    command: ["postgres", "-c", "listen_addresses=*", "-c", "max_logical_replication_workers=4", "-c", "max_worker_processes=10"]
+    volumes:
+      - pgdata_sub2:/var/lib/postgresql/data
+      - ./src/main/resources/db/migration:/docker-entrypoint-migrations:ro
+      - ./db/replications/subscriber:/docker-entrypoint-replications:ro
+      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${DB_SUB2_PORT:-55433}:5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - travel_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pgdata_sub2:

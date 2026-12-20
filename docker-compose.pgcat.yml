@@ -1,0 +1,28 @@
+# PgCat: пул з'єднань + розподіл читання/запису. Запуск (логічна реплікація):
+#   docker compose -f docker-compose.yml -f docker-compose.pgcat.yml up -d --build
+services:
+  pgcat:
+    image: ghcr.io/postgresml/pgcat:latest
+    container_name: travel_planner_pgcat
+    restart: unless-stopped
+    command: ["pgcat", "/etc/pgcat/pgcat.toml"]
+    volumes:
+      - ./pgcat/pgcat.toml:/etc/pgcat/pgcat.toml:ro
+    ports:
+      - "127.0.0.1:6432:6432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres_sub:
+        condition: service_healthy
+    networks:
+      - travel_net
+
+  app:
+    environment:
+      # Застосунок підключається до PgCat, а не до БД напряму.
+      # prepareThreshold=0: драйвер не створює серверних prepared statements (режим пулу transaction)
+      SPRING_DATASOURCE_URL: jdbc:postgresql://pgcat:6432/${DB_NAME}?prepareThreshold=0
+    depends_on:
+      pgcat:
+        condition: service_started
