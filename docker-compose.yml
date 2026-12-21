@@ -115,7 +115,7 @@ services:
   # ---------------------------------------------------------------
   app:
     build:
-      context: ../Downloads/lab4-replication
+      context: .
       dockerfile: Dockerfile
       target: runtime
     image: travel_planner_api:latest
