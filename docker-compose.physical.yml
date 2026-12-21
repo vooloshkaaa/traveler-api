@@ -1,12 +1,7 @@
-# ФІЗИЧНА (потокова) реплікація: postgres (primary) -> postgres_standby (hot standby)
-# Запуск:  docker compose -f docker-compose.physical.yml up -d --build
-# Синхронний режим: у .env задайте PG_SYNC_NAMES=ANY 1 (standby1), а для вже працюючого кластера див. інструкцію
-name: travel_planner_physical
+# ФІЗИЧНА потокова реплікація: postgres (primary/master) -> postgres_sub (hot_standby)
+name: travel_planner
 
 services:
-  # ---------------------------------------------------------------
-  # Primary: схему створюють init-скрипти, на standby вона потрапляє сама (DDL копіюється разом із WAL)
-  # ---------------------------------------------------------------
   postgres:
     image: postgres:16-alpine
     container_name: travel_planner_db
@@ -17,8 +12,8 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Вкажіть DB_PASSWORD у файлі .env}
       REPL_USER: ${REPL_USER:-repuser}
       REPL_PASSWORD: ${REPL_PASSWORD:-rep_pass}
+      REPL_SLOT: ${REPL_SLOT:-standby1}
       PG_SYNC_NAMES: ${PG_SYNC_NAMES:-}
-      PG_SYNC_COMMIT: ${PG_SYNC_COMMIT:-on}
     command:
       - "postgres"
       - "-c"
@@ -26,16 +21,17 @@ services:
       - "-c"
       - "wal_level=replica"
       - "-c"
+      - "hot_standby=on"
+      - "-c"
       - "max_wal_senders=10"
       - "-c"
       - "max_replication_slots=10"
       - "-c"
-      - "hot_standby=on"
+      - "wal_keep_size=1GB"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./src/main/resources/db/migration:/docker-entrypoint-migrations:ro
-      - ./db/physical/primary:/docker-entrypoint-replications:ro
-      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
+      - ./db/physical/primary:/docker-entrypoint-initdb.d:ro
     ports:
       - "127.0.0.1:${DB_PORT:-5433}:5432"
     networks:
@@ -57,26 +53,30 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  # ---------------------------------------------------------------
-  # Standby: при першому запуску знімає pg_basebackup з primary, далі отримує WAL потоком
-  # ---------------------------------------------------------------
-  postgres_standby:
+  postgres_sub:
     image: postgres:16-alpine
-    container_name: travel_planner_standby
+    container_name: travel_planner_replica
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${DB_NAME}
-      POSTGRES_USER: ${DB_USER}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME:?Вкажіть DB_NAME у файлі .env}
+      POSTGRES_USER: ${DB_USER:?Вкажіть DB_USER у файлі .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Вкажіть DB_PASSWORD у файлі .env}
+      PRIMARY_HOST: postgres
+      PRIMARY_PORT: 5432
       REPL_USER: ${REPL_USER:-repuser}
       REPL_PASSWORD: ${REPL_PASSWORD:-rep_pass}
-      PRIMARY_HOST: postgres
-      STANDBY_NAME: standby1       # має збігатися з іменем у PG_SYNC_NAMES
-    entrypoint: ["bash", "/standby/standby-entrypoint.sh"]
-    command: ["postgres", "-c", "listen_addresses=*", "-c", "hot_standby=on", "-c", "hot_standby_feedback=on"]
+      REPL_SLOT: ${REPL_SLOT:-standby1}
+      PGDATA: /var/lib/postgresql/data
+    entrypoint: ["/bin/sh", "/docker-entrypoint-physical/standby-entrypoint.sh"]
+    command:
+      - "postgres"
+      - "-c"
+      - "listen_addresses=*"
+      - "-c"
+      - "hot_standby=on"
     volumes:
-      - pgdata_standby:/var/lib/postgresql/data
-      - ./db/physical/standby:/standby:ro
+      - pgdata_sub:/var/lib/postgresql/data
+      - ./db/physical/standby/standby-entrypoint.sh:/docker-entrypoint-physical/standby-entrypoint.sh:ro
     ports:
       - "127.0.0.1:${DB_SUB_PORT:-55432}:5432"
     depends_on:
@@ -89,7 +89,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-      start_period: 40s
+      start_period: 30s
     deploy:
       resources:
         limits:
@@ -103,7 +103,7 @@ services:
 
   app:
     build:
-      context: ../Downloads/lab4-replication
+      context: .
       dockerfile: Dockerfile
       target: runtime
     image: travel_planner_api:latest
@@ -148,7 +148,7 @@ services:
 
 volumes:
   pgdata:
-  pgdata_standby:
+  pgdata_sub:
 
 networks:
   travel_net:
