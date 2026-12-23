@@ -6,9 +6,8 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.hibernate.annotations.Generated;
 import org.hibernate.generator.EventType;
-import ua.sumdu.traveler.entity.TravelPlan;
+import org.springframework.data.domain.Persistable;
 
-import javax.swing.event.DocumentEvent;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
@@ -18,10 +17,24 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class Location {
+public class Location implements Persistable<UUID> {
+
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
+
+    @Transient
+    private boolean newEntity = true;
+
+    @Override
+    public boolean isNew() {
+        return newEntity;
+    }
+
+    @PostPersist
+    @PostLoad
+    void markNotNew() {
+        this.newEntity = false;
+    }
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "travel_plan_id")

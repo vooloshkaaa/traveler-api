@@ -1,118 +1,114 @@
-# ЛОГІЧНА реплікація: postgres (publisher/master) -> postgres_sub (subscriber/slave)
-name: travel_planner
+# ШАРДИНГ: 4 сервери PostgreSQL x 4 бази = 16 баз (db_0..db_f), одноразовий мігратор і застосунок
+name: travel_planner_sharded
+
+x-postgres-shard: &postgres-shard
+  image: postgres:16-alpine
+  restart: unless-stopped
+  # max_prepared_transactions потрібен для двофазного коміту в ShardSqlTool (--two-phase)
+  command: ["postgres", "-c", "max_prepared_transactions=10"]
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d postgres"]
+    interval: 10s
+    timeout: 5s
+    retries: 10
+    start_period: 20s
+  deploy:
+    resources:
+      limits:
+        cpus: "${SHARD_DB_CPUS:-1.0}"
+        memory: ${SHARD_DB_MEMORY:-512m}
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+  security_opt:
+    - no-new-privileges:true
+  networks:
+    - travel_net
+
+x-postgres-env: &postgres-env
+  POSTGRES_USER: ${SHARD_DB_USER:?Вкажіть SHARD_DB_USER у файлі .env}
+  POSTGRES_PASSWORD: ${SHARD_DB_PASSWORD:?Вкажіть SHARD_DB_PASSWORD у файлі .env}
+  POSTGRES_DB: postgres
 
 services:
-  # ---------------------------------------------------------------
-  # Publisher (master): сюди пише застосунок
-  # ---------------------------------------------------------------
-  postgres:
-    image: postgres:16-alpine
-    container_name: travel_planner_db
-    restart: unless-stopped
+  # Вузол 00: db_0 .. db_3
+  postgres_00:
+    <<: *postgres-shard
+    container_name: shard_postgres_00
     environment:
-      POSTGRES_DB: ${DB_NAME:?Вкажіть DB_NAME у файлі .env}
-      POSTGRES_USER: ${DB_USER:?Вкажіть DB_USER у файлі .env}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?Вкажіть DB_PASSWORD у файлі .env}
-      REPL_USER: ${REPL_USER:-repuser}
-      REPL_PASSWORD: ${REPL_PASSWORD:-rep_pass}
-    command:
-      - "postgres"
-      - "-c"
-      - "listen_addresses=*"
-      - "-c"
-      - "wal_level=logical"            # у WAL пишеться інформація, достатня для логічного декодування
-      - "-c"
-      - "max_replication_slots=10"
-      - "-c"
-      - "max_wal_senders=10"
-      - "-c"
-      - "max_logical_replication_workers=4"
-      - "-c"
-      - "max_worker_processes=10"
+      <<: *postgres-env
+      SHARD_DBS: "0 1 2 3"
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      # Єдине джерело схеми: ті самі файли Flyway, що використовує застосунок
-      - ./src/main/resources/db/migration:/docker-entrypoint-migrations:ro
-      - ./db/replications/publisher:/docker-entrypoint-replications:ro
-      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
+      - pgdata_00:/var/lib/postgresql/data
+      - ./db/shards:/docker-entrypoint-initdb.d:ro
     ports:
-      - "127.0.0.1:${DB_PORT:-5433}:5432"
-    networks:
-      - travel_net
-    healthcheck:
-      # -h 127.0.0.1: перевірка по TCP. Тимчасовий сервер ініціалізації слухає лише unix-сокет,
-      # тому "healthy" з'являється ПІСЛЯ завершення всіх init-скриптів
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-    deploy:
-      resources:
-        limits:
-          cpus: "${DB_CPUS:-4.0}"
-          memory: ${DB_MEMORY:-2g}
-    logging:
-      driver: json-file
-      options: { max-size: "10m", max-file: "3" }
-    security_opt:
-      - no-new-privileges:true
+      - "127.0.0.1:${PG_00_PORT:-5501}:5432"
 
-  # ---------------------------------------------------------------
-  # Subscriber (slave): копія даних master, лише для читання
-  # ---------------------------------------------------------------
-  postgres_sub:
-    image: postgres:16-alpine
-    container_name: travel_planner_replica
-    restart: unless-stopped
+  # Вузол 01: db_4 .. db_7
+  postgres_01:
+    <<: *postgres-shard
+    container_name: shard_postgres_01
     environment:
-      POSTGRES_DB: ${DB_NAME:?Вкажіть DB_NAME у файлі .env}
-      POSTGRES_USER: ${DB_USER:?Вкажіть DB_USER у файлі .env}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?Вкажіть DB_PASSWORD у файлі .env}
-      REPL_USER: ${REPL_USER:-repuser}
-      REPL_PASSWORD: ${REPL_PASSWORD:-rep_pass}
-      PUBLISHER_HOST: postgres
-      SUB_NAME: tp_sub
-    command:
-      - "postgres"
-      - "-c"
-      - "listen_addresses=*"
-      - "-c"
-      - "max_logical_replication_workers=4"
-      - "-c"
-      - "max_worker_processes=10"
+      <<: *postgres-env
+      SHARD_DBS: "4 5 6 7"
     volumes:
-      - pgdata_sub:/var/lib/postgresql/data
-      - ./src/main/resources/db/migration:/docker-entrypoint-migrations:ro
-      - ./db/replications/subscriber:/docker-entrypoint-replications:ro
-      - ./db/replications/common:/docker-entrypoint-initdb.d:ro
+      - pgdata_01:/var/lib/postgresql/data
+      - ./db/shards:/docker-entrypoint-initdb.d:ro
     ports:
-      - "127.0.0.1:${DB_SUB_PORT:-55432}:5432"
+      - "127.0.0.1:${PG_01_PORT:-5502}:5432"
+
+  # Вузол 02: db_8 .. db_b
+  postgres_02:
+    <<: *postgres-shard
+    container_name: shard_postgres_02
+    environment:
+      <<: *postgres-env
+      SHARD_DBS: "8 9 a b"
+    volumes:
+      - pgdata_02:/var/lib/postgresql/data
+      - ./db/shards:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${PG_02_PORT:-5503}:5432"
+
+  # Вузол 03: db_c .. db_f
+  postgres_03:
+    <<: *postgres-shard
+    container_name: shard_postgres_03
+    environment:
+      <<: *postgres-env
+      SHARD_DBS: "c d e f"
+    volumes:
+      - pgdata_03:/var/lib/postgresql/data
+      - ./db/shards:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${PG_03_PORT:-5504}:5432"
+
+  # Одноразово застосовує всі скрипти з src/main/resources/db/migration до 16 баз.
+  # --track: уже застосовані скрипти пропускаються (безпечно запускати щоразу)
+  # --two-phase: двофазний коміт, щоб не лишити бази в різному стані
+  migrator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: migrator
+    image: travel_planner_migrator:latest
+    container_name: shard_migrator
+    restart: "no"
+    environment:
+      SHARD_DB_USER: ${SHARD_DB_USER}
+      SHARD_DB_PASSWORD: ${SHARD_DB_PASSWORD}
+    command: ["--mapping", "/config/mapping.json", "--dir", "/sql", "--track", "--two-phase"]
+    volumes:
+      - ./mapping:/config:ro
+      - ./src/main/resources/db/migration:/sql:ro
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres_00: { condition: service_healthy }
+      postgres_01: { condition: service_healthy }
+      postgres_02: { condition: service_healthy }
+      postgres_03: { condition: service_healthy }
     networks:
       - travel_net
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-    deploy:
-      resources:
-        limits:
-          cpus: "${DB_CPUS:-4.0}"
-          memory: ${DB_MEMORY:-2g}
-    logging:
-      driver: json-file
-      options: { max-size: "10m", max-file: "3" }
-    security_opt:
-      - no-new-privileges:true
 
-  # ---------------------------------------------------------------
-  # TravelerAPI: пише на master
-  # ---------------------------------------------------------------
   app:
     build:
       context: .
@@ -123,21 +119,21 @@ services:
     restart: unless-stopped
     init: true
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${DB_NAME}
-      SPRING_DATASOURCE_USERNAME: ${DB_USER}
-      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
-      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${DB_POOL:-40}
-      # Схему вже створили init-скрипти (однаково на master і slave), тому Flyway у застосунку вимкнено:
-      # інакше він побачить непорожню схему без своєї таблиці історії й завершиться помилкою
-      SPRING_FLYWAY_ENABLED: "false"
+      SHARD_MAPPING_FILE: /config/mapping.json
+      SHARD_DB_USER: ${SHARD_DB_USER}
+      SHARD_DB_PASSWORD: ${SHARD_DB_PASSWORD}
+      SHARD_POOL_SIZE: ${SHARD_POOL_SIZE:-5}
+      SPRING_FLYWAY_ENABLED: "false"       # схему на 16 баз застосовує мігратор
       SERVER_PORT: 4567
       LOGGING_LEVEL_ROOT: ${LOG_LEVEL:-INFO}
       JAVA_OPTS: ${JAVA_OPTS:--Xms1g -Xmx1g}
+    volumes:
+      - ./mapping:/config:ro
     ports:
       - "${APP_PORT:-4567}:4567"
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
     networks:
       - travel_net
     healthcheck:
@@ -161,8 +157,10 @@ services:
       - /tmp
 
 volumes:
-  pgdata:
-  pgdata_sub:
+  pgdata_00:
+  pgdata_01:
+  pgdata_02:
+  pgdata_03:
 
 networks:
   travel_net:

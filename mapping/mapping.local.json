@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "shards": [
+    {
+      "id": "0",
+      "database": "db_0",
+      "url": "jdbc:postgresql://127.0.0.1:5501/db_0"
+    },
+    {
+      "id": "1",
+      "database": "db_1",
+      "url": "jdbc:postgresql://127.0.0.1:5501/db_1"
+    },
+    {
+      "id": "2",
+      "database": "db_2",
+      "url": "jdbc:postgresql://127.0.0.1:5501/db_2"
+    },
+    {
+      "id": "3",
+      "database": "db_3",
+      "url": "jdbc:postgresql://127.0.0.1:5501/db_3"
+    },
+    {
+      "id": "4",
+      "database": "db_4",
+      "url": "jdbc:postgresql://127.0.0.1:5502/db_4"
+    },
+    {
+      "id": "5",
+      "database": "db_5",
+      "url": "jdbc:postgresql://127.0.0.1:5502/db_5"
+    },
+    {
+      "id": "6",
+      "database": "db_6",
+      "url": "jdbc:postgresql://127.0.0.1:5502/db_6"
+    },
+    {
+      "id": "7",
+      "database": "db_7",
+      "url": "jdbc:postgresql://127.0.0.1:5502/db_7"
+    },
+    {
+      "id": "8",
+      "database": "db_8",
+      "url": "jdbc:postgresql://127.0.0.1:5503/db_8"
+    },
+    {
+      "id": "9",
+      "database": "db_9",
+      "url": "jdbc:postgresql://127.0.0.1:5503/db_9"
+    },
+    {
+      "id": "a",
+      "database": "db_a",
+      "url": "jdbc:postgresql://127.0.0.1:5503/db_a"
+    },
+    {
+      "id": "b",
+      "database": "db_b",
+      "url": "jdbc:postgresql://127.0.0.1:5503/db_b"
+    },
+    {
+      "id": "c",
+      "database": "db_c",
+      "url": "jdbc:postgresql://127.0.0.1:5504/db_c"
+    },
+    {
+      "id": "d",
+      "database": "db_d",
+      "url": "jdbc:postgresql://127.0.0.1:5504/db_d"
+    },
+    {
+      "id": "e",
+      "database": "db_e",
+      "url": "jdbc:postgresql://127.0.0.1:5504/db_e"
+    },
+    {
+      "id": "f",
+      "database": "db_f",
+      "url": "jdbc:postgresql://127.0.0.1:5504/db_f"
+    }
+  ]
+}

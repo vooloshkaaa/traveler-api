@@ -5,7 +5,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ua.sumdu.traveler.dto.LocationRequest;
 import ua.sumdu.traveler.entity.Location;
-import ua.sumdu.traveler.exception.ConflictException;
 import ua.sumdu.traveler.exception.NotFoundException;
 import ua.sumdu.traveler.exception.VersionConflictException;
 import ua.sumdu.traveler.repository.LocationRepository;
@@ -20,10 +19,11 @@ public class LocationService {
     private final TravelPlanRepository plans;
 
     @Transactional
-    public Location add(UUID planId, LocationRequest r) {
+    public Location add(UUID planId, UUID locationId, LocationRequest r) {
         validate(r, true);
         plans.lockById(planId).orElseThrow(() -> new NotFoundException("Travel plan not found"));
         Location l = new Location();
+        l.setId(locationId);
         l.setTravelPlan(plans.getReferenceById(planId));
         applyFields(l, r);
         l.setVisitOrder(locations.maxOrder(planId) + 1);   // безпечно: рядок плану заблоковано

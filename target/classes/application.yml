@@ -9,12 +9,6 @@ spring:
       - org.springframework.boot.autoconfigure.data.r2dbc.R2dbcRepositoriesAutoConfiguration
   jackson:
     property-naming-strategy: SNAKE_CASE
-  datasource:
-    url: jdbc:postgresql://localhost:5432/traveler
-    username: traveler
-    password: traveler
-    hikari:
-      maximum-pool-size: 40
   jpa:
     open-in-view: false
     hibernate:
@@ -22,3 +16,11 @@ spring:
   threads:
     virtual:
       enabled: true
+  flyway:
+    enabled: false            # схему на 16 баз застосовує ShardSqlTool, а не Flyway застосунку
+
+shard:
+  mapping-file: ${SHARD_MAPPING_FILE:mapping/mapping.local.json}   # для запуску з IDE: бази в Docker на портах 5501..5504
+  user: ${SHARD_DB_USER:traveler}
+  password: ${SHARD_DB_PASSWORD:traveler}
+  pool-size: ${SHARD_POOL_SIZE:5}

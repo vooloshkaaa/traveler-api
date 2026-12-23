@@ -1,28 +1,44 @@
 package ua.sumdu.traveler.service;
 
-import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import ua.sumdu.traveler.dto.PlanRequest;
+import ua.sumdu.traveler.dto.PlanResponse;
 import ua.sumdu.traveler.entity.TravelPlan;
 import ua.sumdu.traveler.exception.NotFoundException;
 import ua.sumdu.traveler.exception.VersionConflictException;
 import ua.sumdu.traveler.repository.TravelPlanRepository;
+import ua.sumdu.traveler.shard.ShardRouter;
 
+import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class TravelPlanService {
     private final TravelPlanRepository plans;
+    private final ShardRouter router;
 
     @Transactional
-    public TravelPlan create(PlanRequest r) {
-        if (r.startDate() != null && r.endDate() != null && r.endDate().isBefore(r.startDate()))
-            throw new IllegalArgumentException("End date must be after start date");
+    public TravelPlan create(UUID id, PlanRequest r) {
+        validateDates(r);
         TravelPlan p = new TravelPlan();
+        p.setId(id);
         apply(p, r);
         return plans.saveAndFlush(p);          // @Generated підтягне version/created_at
+    }
+
+    // БЕЗ @Transactional: транзакції відкриваються окремо на кожному шарді
+    public List<PlanResponse> listAll() {
+        return router.onAllShards(shard -> plans.findAllWithCount().stream()
+                        .map(row -> PlanResponse.summary((TravelPlan) row[0], (Long) row[1]))
+                        .toList())
+                .stream()
+                .flatMap(List::stream)
+                .sorted(Comparator.comparing(PlanResponse::updatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -33,8 +49,7 @@ public class TravelPlanService {
 
     @Transactional
     public TravelPlan update(UUID id, PlanRequest r) {
-        if (r.startDate() != null && r.endDate() != null && r.endDate().isBefore(r.startDate()))
-            throw new IllegalArgumentException("End date must be after start date");
+        validateDates(r);
         if (r.version() == null) throw new IllegalArgumentException("version is required");
         int rows = plans.updateWithVersion(id, r.version(), r.title(), r.description(),
                 r.startDate(), r.endDate(), r.budget(),
@@ -53,6 +68,11 @@ public class TravelPlanService {
         if (plans.deleteByIdReturningCount(id) == 0) throw new NotFoundException("Plan " + id);
     }
 
+    private void validateDates(PlanRequest r) {
+        if (r.startDate() != null && r.endDate() != null && r.endDate().isBefore(r.startDate()))
+            throw new IllegalArgumentException("End date must be after start date");
+    }
+
     private void apply(TravelPlan p, PlanRequest r) {
         p.setTitle(r.title());
         p.setDescription(r.description());
@@ -63,6 +83,5 @@ public class TravelPlanService {
             p.setCurrency(r.currency());
         }
         p.setPublicPlan(Boolean.TRUE.equals(r.isPublic()));
-    } /* скопіювати поля з r у p */
+    }
 }
-

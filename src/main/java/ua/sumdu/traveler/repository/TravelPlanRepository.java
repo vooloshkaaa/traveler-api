@@ -8,6 +8,7 @@ import ua.sumdu.traveler.entity.TravelPlan;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -15,6 +16,14 @@ public interface TravelPlanRepository extends JpaRepository<TravelPlan, UUID> {
 
     @EntityGraph(attributePaths = "locations")      // один JOIN замість N+1
     Optional<TravelPlan> findWithLocationsById(UUID id);
+
+    @Query("""
+        SELECT p, COUNT(l.id)
+        FROM TravelPlan p
+        LEFT JOIN p.locations l
+        GROUP BY p
+        """)
+    List<Object[]> findAllWithCount();
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(nativeQuery = true, value = """

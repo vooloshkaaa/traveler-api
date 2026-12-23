@@ -5,13 +5,14 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.hibernate.annotations.Generated;
-import org.hibernate.generator.EventType;
 import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
+import org.hibernate.generator.EventType;
+import org.springframework.data.domain.Persistable;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -21,10 +22,24 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class TravelPlan {
+public class TravelPlan implements Persistable<UUID> {
+
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
+
+    @Transient
+    private boolean newEntity = true;
+
+    @Override
+    public boolean isNew() {
+        return newEntity;
+    }
+
+    @PostPersist
+    @PostLoad
+    void markNotNew() {
+        this.newEntity = false;
+    }
 
     @Column(nullable = false, length = 200) private String title;
     @Column(columnDefinition = "text")      private String description;
@@ -45,6 +60,7 @@ public class TravelPlan {
     @Generated(event = EventType.INSERT)
     @Column(name = "updated_at", insertable = false, updatable = false)
     private Instant updatedAt;
+
     @OneToMany(mappedBy = "travelPlan")
     @OnDelete(action = OnDeleteAction.CASCADE)   // каскад робить сама БД
     @OrderBy("visitOrder ASC")

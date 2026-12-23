@@ -1,0 +1,6 @@
+﻿services:
+  app:
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres_sub:5432/traveler
+      DB_HOST: postgres_sub
+      DB_PORT: "5432"
