@@ -1,0 +1,1 @@
+TRUNCATE travel_plans CASCADE;
